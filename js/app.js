@@ -1147,11 +1147,24 @@ function liveAdd(playerId) {
   g.participants.push({ uid: uid(), playerId: playerId || null, name: p ? p.name : "Guest", commander: "", commander2: null, art: null, art2: null, ci: [], second: null, deckId: null });
   saveActive(g); renderLog();
 }
-/* tap a player out as they lose (tap again to undo). The count only has to order them. */
+/* tap a player out as they lose (tap again to undo). outAt only has to order them; players
+   sharing an outAt died at the same time and become a tie on the finishing-order screen. */
 function liveOut(u) {
   const g = S.getActive(), p = g.participants.find(x => x.uid === u);
   if (p.outAt) delete p.outAt;
   else p.outAt = Math.max(0, ...g.participants.map(x => x.outAt || 0)) + 1;
+  saveActive(g); renderLog();
+}
+/* the elimination right before the latest one, if the latest is a single player who could have
+   died together with them: {p, prev: [players]}, else null */
+function sameTimeOffer(g) {
+  const ats = [...new Set(g.participants.map(p => p.outAt).filter(Boolean))].sort((a, b) => b - a);
+  const latest = g.participants.filter(p => p.outAt === ats[0]);
+  return ats.length > 1 && latest.length === 1 ? { p: latest[0], prev: g.participants.filter(p => p.outAt === ats[1]) } : null;
+}
+function liveSameTime() {
+  const g = S.getActive(), o = sameTimeOffer(g); if (!o) return;
+  o.p.outAt = o.prev[0].outAt;
   saveActive(g); renderLog();
 }
 function liveRemove(u) { const g = S.getActive(); g.participants = g.participants.filter(p => p.uid !== u); saveActive(g); renderLog(); }
@@ -1264,6 +1277,8 @@ function liveToFinish() {
   g.participants.forEach((p, i) => { p.turn = i + 1; p.tieUid = null; });   // freeze turn order; ties are set on the finish screen
   // tapped-out players finish in reverse order of elimination, below whoever is still standing
   g.participants.sort((a, b) => (b.outAt || Infinity) === (a.outAt || Infinity) ? a.turn - b.turn : (b.outAt || Infinity) - (a.outAt || Infinity));
+  g.participants.forEach(p => { if (p.outAt) p.tieUid = "out" + p.outAt; });   // same outAt = tie…
+  normalizeTies(g);                                                           // …alone = no tie
   g.endedAt = new Date().toISOString();
   g.status = "finish"; saveActive(g); renderLog();
 }
@@ -1292,7 +1307,8 @@ function liveSave() {
 function renderLiveGame(g) {
   const setup = g.status === "setup";
   const addable = roster().filter(p => !g.participants.some(x => x.playerId === p.id));
-  const outs = g.participants.filter(p => p.outAt).sort((a, b) => a.outAt - b.outAt);
+  const outs = [...new Set(g.participants.map(p => p.outAt).filter(Boolean))].sort((a, b) => a - b);
+  const offer = setup ? sameTimeOffer(g) : null;
 
   const starts = tieStarts(g.participants);
   const rows = g.participants.map((p, i) => {
@@ -1314,11 +1330,11 @@ function renderLiveGame(g) {
         : `<div class="part-static">${esc(p.commander || "—")}${p.commander2 ? ` <span style="color:var(--muted)">+</span> ${esc(p.commander2)}` : ""}</div>`;
     }
     const rm = !setup ? "" : (isMe ? `<span class="part-rm-spacer"></span>` : `<button class="part-rm" data-rm="${p.uid}" aria-label="Remove ${esc(p.name)}">✕</button>`);
-    const outBtn = setup ? `<button class="out-btn ${p.outAt ? "on" : ""}" data-out="${p.uid}">${p.outAt ? `💀 ${ord(outs.indexOf(p) + 1)} out` : "Out"}</button>` : "";
+    const outBtn = setup ? `<button class="out-btn ${p.outAt ? "on" : ""}" data-out="${p.uid}">${p.outAt ? `💀 ${ord(outs.indexOf(p.outAt) + 1)} out` : "Out"}</button>` : "";
     const name = `<div class="part-name"><span><span class="lead">${lead}</span>${esc(p.name)}${setup ? "" : ` <span class="sub">· Turn ${p.turn}</span>`}</span>${outBtn}</div>`;
     return `<div class="part-row ${isMe ? "me" : ""} ${setup && p.outAt ? "out" : ""} ${tied ? "tied" : ""} ${tied && starts[i] !== i ? "tied-cont" : ""}" data-uid="${p.uid}">
       <div class="part-art">${rowArt(art, ci, art2)}</div>
-      <div class="part-body">${name}${cmdField}</div>
+      <div class="part-body">${name}${cmdField}${offer?.p === p ? `<button class="same-btn" id="live-same">Same time as ${esc(offer.prev.map(x => x.name).join(" & "))}?</button>` : ""}</div>
       <span class="part-drag" title="Drag to reorder">⠿</span>${rm}</div>`;
   }).join("");
 
@@ -1349,6 +1365,7 @@ function bindLive() {
   v.querySelectorAll(".add-players [data-add]").forEach(b => b.addEventListener("click", () => { liveSyncDom(); liveAdd(b.dataset.add); }));
   v.querySelectorAll("[data-rm]").forEach(b => b.addEventListener("click", () => { liveSyncDom(); liveRemove(b.dataset.rm); }));
   v.querySelectorAll("[data-out]").forEach(b => b.addEventListener("click", () => { liveSyncDom(); liveOut(b.dataset.out); }));
+  v.querySelector("#live-same")?.addEventListener("click", () => { liveSyncDom(); liveSameTime(); });
   v.querySelector("#live-new")?.addEventListener("click", () => {
     liveSyncDom();
     const id = promptPlayer(); if (!id) return;
