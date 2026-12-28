@@ -26,6 +26,7 @@
     background: var(--bg); color: var(--text); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     padding-bottom: calc(72px + env(safe-area-inset-bottom));
     max-width: 540px; margin: 0 auto; min-height: 100vh;
+    overflow-x: clip;   /* backstop: a too-wide element must never widen the page and push the tab bar away */
   }
   h1, h2, h3 { margin: 0; font-weight: 650; }
   .app-header {
@@ -136,18 +137,22 @@
     background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='7' fill='none' stroke='%238b93a3' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M1 1l4.5 4.5L10 1'/%3E%3C/svg%3E"); }
   button { font-family:inherit; }
   :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  :is(input[type=text], input[type=password], input[type=date], select, textarea):focus { outline:none; border-color:var(--accent); }
+  input[type=text] { text-overflow:ellipsis; }
   textarea { resize:vertical; min-height:64px; font-size:15px; }
   .choices { display:flex; gap:8px; flex-wrap:wrap; }
   .chip { color:var(--text); flex:1; min-width:54px; text-align:center; background:var(--surface); border:1px solid var(--line); border-radius:11px; padding:13px 0; font-size:16px; font-weight:600; cursor:pointer; }
   .chip.on { background: var(--accent); color:#1a1206; border-color: var(--accent); }
+  .placement-grid .chip { min-width:0; }
   .placement-grid { display:grid; grid-template-columns: repeat(5,1fr); gap:8px; }
   .opp-block { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:11px 12px; margin-bottom:9px; }
   .opp-row { display:flex; gap:8px; align-items:center; margin-bottom:9px; }
   .opp-row:last-child { margin-bottom:0; }
   .part-body .opp-row { margin-bottom:0; }   /* part-body gap handles the spacing now */
   .opp-row input { flex:1; }
-  .opp-row .opp-player { flex:1 1 auto; width:auto; }
-  .opp-row .opp-place { flex:0 0 120px; width:120px; }
+  .opp-row select { min-width:0; }   /* else a select never shrinks below its longest option */
+  .opp-row .opp-player, .opp-row .ed-player { flex:1 1 0; margin-bottom:0; }
+  .opp-row .opp-place { flex:0 0 96px; width:96px; padding-left:11px; padding-right:28px; background-position:right 10px center; }
   .opp-block .opp-picker { /* picker sits directly under the player/place row */ }
   .btn-primary { width:100%; background: var(--accent); color:#1a1206; border:0; border-radius:12px; padding:15px; font-size:16px; font-weight:700; cursor:pointer; margin-top:6px; }
   .hint { color:var(--muted); font-size:12px; margin-top:6px; }
@@ -259,7 +264,8 @@
   .rowfill.ph { background:var(--surface-2); }
   .part-body { flex:1; min-width:0; display:flex; flex-direction:column; gap:7px; justify-content:center; }
   .part-name { font-weight:600; font-size:14.5px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
-  .out-btn { background:var(--surface-2); border:1px solid var(--line); color:var(--muted); border-radius:9px; font-size:12.5px; font-weight:600; padding:8px 13px; cursor:pointer; white-space:nowrap; }
+  .part-name > span:not(:only-child) { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .out-btn { flex:0 0 auto; background:var(--surface-2); border:1px solid var(--line); color:var(--muted); border-radius:9px; font-size:12.5px; font-weight:600; padding:8px 13px; cursor:pointer; white-space:nowrap; }
   .out-btn.on { color:var(--bad); border-color:var(--bad); }
   .same-btn { background:none; border:1px dashed var(--warn); color:var(--warn); border-radius:9px; font-size:13px; font-weight:600; padding:10px; cursor:pointer; }
   .part-row.out .part-art { opacity:.35; }

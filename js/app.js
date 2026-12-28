@@ -694,7 +694,7 @@ function renderQuickLog() {
   const deckOpts = deckOptions(draft.deckId);
   const chips = (cur, n, attr) => Array.from({ length: n }, (_, i) =>
     `<button type="button" class="chip ${cur === i + 1 ? "on" : ""}" data-${attr}="${i + 1}">${i + 1}</button>`).join("");
-  const placeSel = (cur) => `<select class="opp-place">${["<option value=''>Place…</option>",
+  const placeSel = (cur) => `<select class="opp-place">${["<option value=''>Place</option>",
     ...Array.from({ length: draft.podSize }, (_, i) => `<option value="${i + 1}" ${cur === i + 1 ? "selected" : ""}>${ord(i + 1)}</option>`)].join("")}</select>`;
 
   const oppBlocks = draft.opponents.map((o, i) => `
