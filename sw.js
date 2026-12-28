@@ -13,7 +13,7 @@
      "from the network" — the third cache layer that kept re-creating version skew. no-cache
      revalidates with ETags, so unchanged files are still cheap 304s.
    Bump VERSION whenever the shell changes so old caches are cleared on activate. */
-const VERSION = "v20";
+const VERSION = "v21";
 const CACHE = `mtg-tracker-${VERSION}`;
 
 const PRECACHE = [
@@ -21,8 +21,10 @@ const PRECACHE = [
   "index.html",
   "manifest.json",
   "js/app.js",
+  "js/link.js",
   "js/merge.js",
   "js/metrics.js",
+  "js/qr.js",
   "js/scryfall.js",
   "js/storage.js",
   "js/sync.js",

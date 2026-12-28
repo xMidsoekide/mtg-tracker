@@ -107,6 +107,10 @@ export const deleteDeck = id => commit(s => {
 });
 export const gamesForDeck = id => state.games.filter(g => g.seats.some(se => se.playerId === "me" && se.deckId === id));
 export const addPlayer = p => commit(s => s.players.push(stamp(p)));
+export const updatePlayer = (id, patch) => commit(s => {
+  const i = s.players.findIndex(p => p.id === id);
+  if (i >= 0) s.players[i] = stamp({ ...s.players[i], ...patch });
+});
 export const setSetting = (k, v) => commit(s => { s.settings[k] = v; });
 
 /* deck ids: random suffix — the old `decks.length` suffix was reused after a delete,
@@ -122,14 +126,16 @@ export const ensureDeck = (ownerId, commander, extra = {}) => {
     (d.commander2 || "").toLowerCase() === (extra.commander2 || "").toLowerCase() &&
     (ownerId == null || d.ownerId === ownerId));
   if (found) {                       // backfill art/ci if we learned them later
-    commit(s => { const d = s.decks.find(x => x.id === found.id); stamp(Object.assign(d, clean(extra))); });
+    const news = Object.entries(clean(extra)).filter(([k, v]) => JSON.stringify(found[k]) !== JSON.stringify(v));
+    if (news.length) commit(s => { const d = s.decks.find(x => x.id === found.id); stamp(Object.assign(d, Object.fromEntries(news))); });
     return found.id;
   }
   const id = newDeckId(commander);
   commit(s => s.decks.push(stamp({ id, ownerId, commander, commander2: null, art: null, art2: null, ci: [], theme: "", ...clean(extra) })));
   return id;
 };
-const clean = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null));
+/* unknown (null / empty list, e.g. typed offline) must never overwrite something known */
+const clean = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && !(Array.isArray(v) && !v.length)));
 
 /* ---- bulk replace (used by import + gist pull); caller validates first ---- */
 export const replaceAll = next => commit(s => {
