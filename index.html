@@ -265,8 +265,11 @@
   .part-body { flex:1; min-width:0; display:flex; flex-direction:column; gap:7px; justify-content:center; }
   .part-name { font-weight:600; font-size:14.5px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
   .part-name > span:not(:only-child) { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .out-btn { flex:0 0 auto; background:var(--surface-2); border:1px solid var(--line); color:var(--muted); border-radius:9px; font-size:12.5px; font-weight:600; padding:8px 13px; cursor:pointer; white-space:nowrap; }
-  .out-btn.on { color:var(--bad); border-color:var(--bad); }
+  /* live game: right-hand column of a row — Out/Won while playing, then the place */
+  .live-acts { display:flex; flex-direction:column; gap:7px; align-self:center; flex:0 0 68px; }
+  .out-btn { background:var(--surface-2); border:1px solid var(--line); color:var(--text); border-radius:10px; font-size:14px; font-weight:600; height:42px; cursor:pointer; }
+  .out-btn.won { color:var(--accent); }
+  .live-place { align-self:center; flex:0 0 auto; font-weight:700; font-size:14px; white-space:nowrap; color:var(--muted); }
   .same-btn { background:none; border:1px dashed var(--warn); color:var(--warn); border-radius:9px; font-size:13px; font-weight:600; padding:10px; cursor:pointer; }
   .part-row.out .part-art { opacity:.35; }
   .part-name .lead { color:var(--muted); font-weight:700; margin-right:6px; }
@@ -335,8 +338,7 @@
 
   .part-drag { touch-action:none; cursor:grab; color:var(--muted); font-size:22px; padding:12px 8px; user-select:none; }
   .part-row.dragging { opacity:.85; border-color:var(--accent); background:var(--surface-2); }
-  /* tie groups on the finishing-order screen (drag one row onto another to combine) */
-  .part-row.tie-target { border-color:var(--warn); box-shadow:0 0 0 1.5px var(--warn); }
+  /* players who tied, joined together in the result */
   .part-row.tied { border-color:var(--warn); }
   .part-row.tied-cont { margin-top:-6px; border-top-left-radius:0; border-top-right-radius:0; border-top-style:dashed; }
   .part-row.tied:has(+ .tied-cont) { border-bottom-left-radius:0; border-bottom-right-radius:0; }

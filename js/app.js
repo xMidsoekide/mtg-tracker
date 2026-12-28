@@ -4,6 +4,7 @@ import { mergeStates, syncSig, isPristine } from "./merge.js";
 import * as SF from "./scryfall.js";
 import * as SYNC from "./sync.js";
 import * as LINK from "./link.js";
+import * as L from "./live.js";
 import { renderSVG as qrSvg } from "./qr.js";
 
 /* ---------- helpers ---------- */
@@ -682,9 +683,9 @@ function repeatLastPod() {
 }
 
 function renderLog() {
-  const active = S.getActive();
+  const active = S.getActive() && L.upgrade(S.getActive());
   updateLogTab();
-  if (active) { $("#view-log").innerHTML = renderLiveGame(active); bindLive(); return; }
+  if (active) { S.setActive(active); $("#view-log").innerHTML = renderLiveGame(active); bindLive(); return; }
   renderQuickLog();
 }
 
@@ -710,8 +711,8 @@ function renderQuickLog() {
     </div>`).join("");
 
   $("#view-log").innerHTML = `
-    <button class="btn-primary" id="start-live" style="margin-bottom:6px">▶ Start a live game</button>
-    <p class="hint" style="margin-top:0">Set up the pod now, tap players out as they lose. The finishing order fills itself in.</p>
+    <button class="btn-primary" id="start-live" style="margin-bottom:6px">▶ New live game</button>
+    <p class="hint" style="margin-top:0">Set up the pod, start, and tap players out as they lose. The result fills itself in.</p>
     <div class="section-head"><h2>Or quick-log a finished game</h2></div>
     <div class="field"><label>Date</label><input id="log-date" type="date" value="${esc(draft.date)}" /></div>
     <div class="field"><label>My deck</label>
@@ -1131,13 +1132,15 @@ document.addEventListener("visibilitychange", () => {
   handleLinkHash();
 })();
 
-/* ---------- Live (active) game ---------- */
+/* ---------- Live (active) game ----------
+   setup (pod, decks, turn order) → playing (tap players out) → over, on the same screen: the
+   list turns into the result and asks for notes. "Over" is derived (live.js), so Undo reopens. */
 const uid = () => "p_" + Date.now().toString(36) + Math.floor(Math.random() * 1e4);
 const saveActive = g => { S.setActive(g); };
 
 function startLive() {
   const myDeck = firstDeck();
-  saveActive({ status: "setup", date: today(), notes: "", startedAt: new Date().toISOString(),
+  saveActive({ status: "setup", date: today(), notes: "",
     participants: [{ uid: uid(), playerId: "me", name: "Me", commander: myDeck?.commander || "", deckId: myDeck?.id || "" }] });
   renderLog();
 }
@@ -1147,57 +1150,34 @@ function liveAdd(playerId) {
   g.participants.push({ uid: uid(), playerId: playerId || null, name: p ? p.name : "Guest", commander: "", commander2: null, art: null, art2: null, ci: [], second: null, deckId: null });
   saveActive(g); renderLog();
 }
-/* tap a player out as they lose (tap again to undo). outAt only has to order them; players
-   sharing an outAt died at the same time and become a tie on the finishing-order screen. */
-function liveOut(u) {
-  const g = S.getActive(), p = g.participants.find(x => x.uid === u);
-  if (p.outAt) delete p.outAt;
-  else p.outAt = Math.max(0, ...g.participants.map(x => x.outAt || 0)) + 1;
-  saveActive(g); renderLog();
-}
-/* the elimination right before the latest one, if the latest is a single player who could have
-   died together with them: {p, prev: [players]}, else null */
-function sameTimeOffer(g) {
-  const ats = [...new Set(g.participants.map(p => p.outAt).filter(Boolean))].sort((a, b) => b - a);
-  const latest = g.participants.filter(p => p.outAt === ats[0]);
-  return ats.length > 1 && latest.length === 1 ? { p: latest[0], prev: g.participants.filter(p => p.outAt === ats[1]) } : null;
-}
-function liveSameTime() {
-  const g = S.getActive(), o = sameTimeOffer(g); if (!o) return;
-  o.p.outAt = o.prev[0].outAt;
-  saveActive(g); renderLog();
+/* every tap during play: apply it, note when the game ended, redraw */
+function livePlay(change) {
+  liveSyncDom();
+  const g = S.getActive();
+  change(g);
+  if (L.isOver(g)) g.endedAt ??= new Date().toISOString(); else delete g.endedAt;
+  saveActive(g); renderLog(); window.scrollTo(0, 0);
 }
 function liveRemove(u) { const g = S.getActive(); g.participants = g.participants.filter(p => p.uid !== u); saveActive(g); renderLog(); }
 
-/* pointer-based drag reordering (works on touch + mouse, no library).
-   With onCombine, hovering the middle of another row targets a tie-combine (highlighted)
-   instead of reordering; the top/bottom thirds of each row still reorder as before. */
-function makeSortable(list, onReorder, onCombine = null) {
+/* pointer-based drag reordering (works on touch + mouse, no library) */
+function makeSortable(list, onReorder) {
   if (!list) return;
-  let drag = null, target = null;
-  const clearTarget = () => { target?.classList.remove("tie-target"); target = null; };
+  let drag = null;
   const onMove = e => {
     if (!drag) return;
     e.preventDefault();
-    const others = [...list.querySelectorAll(".part-row:not(.dragging)")];
-    if (onCombine) {
-      const over = others.find(r => { const b = r.getBoundingClientRect(); return e.clientY > b.top + b.height * 0.35 && e.clientY < b.top + b.height * 0.65; });
-      if (over !== target) { clearTarget(); if (over) { target = over; target.classList.add("tie-target"); } }
-      if (target) return;   // hovering a combine target — freeze reordering under it
-    }
-    const after = others.find(r => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+    const after = [...list.querySelectorAll(".part-row:not(.dragging)")]
+      .find(r => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
     if (after) list.insertBefore(drag, after); else list.appendChild(drag);
   };
   const onUp = () => {
     if (!drag) return;
     drag.classList.remove("dragging");
-    const dragUid = drag.dataset.uid, targetUid = target?.dataset.uid;
-    clearTarget();
-    const order = [...list.querySelectorAll(".part-row")].map(r => r.dataset.uid);
     drag = null;
     document.removeEventListener("pointermove", onMove);
     document.removeEventListener("pointerup", onUp);
-    if (targetUid != null) onCombine(dragUid, targetUid); else onReorder(order);
+    onReorder([...list.querySelectorAll(".part-row")].map(r => r.dataset.uid));
   };
   list.querySelectorAll(".part-drag").forEach(handle => handle.addEventListener("pointerdown", e => {
     e.preventDefault();
@@ -1207,52 +1187,6 @@ function makeSortable(list, onReorder, onCombine = null) {
     document.addEventListener("pointerup", onUp);
   }));
 }
-/* Ties on the finishing-order screen: participants sharing a tieUid in *adjacent* rows form
-   a tie group. Anyone whose run shrinks to one row (dragged out, or a row dropped in between)
-   loses the mark — so "drag away to split" needs no special handling. */
-function normalizeTies(g) {
-  const runs = [];
-  g.participants.forEach((p, i) => {
-    const prev = g.participants[i - 1];
-    if (i && p.tieUid && p.tieUid === prev.tieUid) runs.at(-1).push(p);
-    else runs.push([p]);
-  });
-  for (const r of runs) if (r.length === 1) r[0].tieUid = null;
-}
-
-/* index of the first row of each participant's tie group -> placement = that index + 1
-   (competition style: two tied after 1st are both 2nd, the next player is 4th) */
-function tieStarts(participants) {
-  const starts = [];
-  participants.forEach((p, i) => {
-    const prev = participants[i - 1];
-    starts[i] = (i && p.tieUid && p.tieUid === prev.tieUid) ? starts[i - 1] : i;
-  });
-  return starts;
-}
-
-function liveCombine(dragUid, targetUid) {
-  liveSyncDom();
-  const g = S.getActive();
-  const d = g.participants.find(p => p.uid === dragUid);
-  const t = g.participants.find(p => p.uid === targetUid);
-  if (!d || !t || d === t) return;
-  if (d.tieUid != null && d.tieUid === t.tieUid) {   // dropped onto their own tie partner -> toggle off
-    d.tieUid = null;                                 // (a bottom tie group can't be split by dragging away)
-    normalizeTies(g);
-    saveActive(g); renderLog();
-    return;
-  }
-  t.tieUid ??= t.uid;
-  d.tieUid = t.tieUid;
-  // park the dragged player right below the target's group so the run is adjacent
-  g.participants = g.participants.filter(p => p !== d);
-  const last = g.participants.reduce((acc, p, i) => (p.tieUid === t.tieUid ? i : acc), -1);
-  g.participants.splice(last + 1, 0, d);
-  normalizeTies(g);
-  saveActive(g); renderLog();
-}
-
 function liveSyncDom() {
   const g = S.getActive(); if (!g) return;
   const v = $("#view-log");
@@ -1264,25 +1198,22 @@ function liveSyncDom() {
   });
   saveActive(g);   // opponent commanders are persisted by their picker's onChange
 }
-function liveToFinish() {
+function liveStart() {
   liveSyncDom();
   const g = S.getActive();
   const opps = g.participants.filter(p => p.playerId !== "me");
   const empty = opps.filter(p => !(p.commander || "").trim());
+  if (!g.participants.find(p => p.playerId === "me")?.deckId) return toast("Pick your deck");
   if (!opps.length) return toast("Add at least one opponent");
   if (empty.length) return toast(`Add a commander for ${empty.map(p => p.name).join(", ")}`);
   // typed but never matched to a real card (no art / no colour identity)
   const unmatched = opps.filter(p => !p.art && !(p.ci || []).length);
   if (unmatched.length && !confirm(`Not matched to a card: ${unmatched.map(p => p.commander).join(", ")}.\nPick from the suggestions for stats to line up. Continue anyway?`)) return;
-  g.participants.forEach((p, i) => { p.turn = i + 1; p.tieUid = null; });   // freeze turn order; ties are set on the finish screen
-  // tapped-out players finish in reverse order of elimination, below whoever is still standing
-  g.participants.sort((a, b) => (b.outAt || Infinity) === (a.outAt || Infinity) ? a.turn - b.turn : (b.outAt || Infinity) - (a.outAt || Infinity));
-  g.participants.forEach(p => { if (p.outAt) p.tieUid = "out" + p.outAt; });   // same outAt = tie…
-  normalizeTies(g);                                                           // …alone = no tie
-  g.endedAt = new Date().toISOString();
-  g.status = "finish"; saveActive(g); renderLog();
+  g.participants.forEach((p, i) => { p.turn = i + 1; });   // the list order is the turn order
+  g.startedAt ??= new Date().toISOString();                // kept when only fixing something in setup
+  g.status = "playing"; saveActive(g); renderLog(); window.scrollTo(0, 0);
 }
-function liveBackToSetup() { liveSyncDom(); const g = S.getActive(); g.participants.sort((a, b) => a.turn - b.turn); g.status = "setup"; saveActive(g); renderLog(); }
+function liveBackToSetup() { liveSyncDom(); const g = S.getActive(); g.status = "setup"; saveActive(g); renderLog(); window.scrollTo(0, 0); }
 function liveCancel() { if (confirm("Discard this live game?")) { S.clearActive(); renderLog(); } }
 
 function liveSave() {
@@ -1290,13 +1221,13 @@ function liveSave() {
   const g = S.getActive();
   const me = g.participants.find(p => p.playerId === "me");
   if (!me?.deckId) return toast("Pick your deck");
-  const starts = tieStarts(g.participants);
-  const seats = g.participants.map((p, i) => {
-    if (p.playerId === "me") return { playerId: "me", deckId: p.deckId, seat: p.turn ?? null, placement: starts[i] + 1 };
+  if (!L.isOver(g)) return;
+  const seats = L.result(g).map(({ p, place }) => {
+    if (p.playerId === "me") return { playerId: "me", deckId: p.deckId, seat: p.turn ?? null, placement: place };
     const cmd = (p.commander || "").trim();
     const extra = { commander2: p.commander2 || null, art: p.art || null, art2: p.art2 || null, ci: p.ci || [] };
     const deckId = (p.playerId && cmd) ? S.ensureDeck(p.playerId, cmd, extra) : null;
-    return { playerId: p.playerId || null, deckId, commander: cmd || null, commander2: p.commander2 || null, art: p.art || null, ci: p.ci || [], seat: p.turn ?? null, placement: starts[i] + 1 };
+    return { playerId: p.playerId || null, deckId, commander: cmd || null, commander2: p.commander2 || null, art: p.art || null, ci: p.ci || [], seat: p.turn ?? null, placement: place };
   });
   // length only when it's believable: a pod set up yesterday and finished today isn't a 20h game
   const min = Math.round((Date.parse(g.endedAt) - Date.parse(g.startedAt)) / 6e4);
@@ -1304,68 +1235,80 @@ function liveSave() {
   S.clearActive(); markDirty(); toast("Game saved"); switchTab("dash");
 }
 
-function renderLiveGame(g) {
-  const setup = g.status === "setup";
-  const addable = roster().filter(p => !g.participants.some(x => x.playerId === p.id));
-  const outs = [...new Set(g.participants.map(p => p.outAt).filter(Boolean))].sort((a, b) => a - b);
-  const offer = setup ? sameTimeOffer(g) : null;
+const liveArt = p => {
+  const d = p.playerId === "me" ? S.deckById(p.deckId) : p;
+  return `<div class="part-art">${rowArt(d?.art, d?.ci || [], d?.art2 || null)}</div>`;
+};
+const clock = iso => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 
-  const starts = tieStarts(g.participants);
+const renderLiveGame = g => g.status === "setup" ? liveSetupHtml(g) : livePlayHtml(g);
+
+function liveSetupHtml(g) {
+  const addable = roster().filter(p => !g.participants.some(x => x.playerId === p.id));
   const rows = g.participants.map((p, i) => {
     const isMe = p.playerId === "me";
-    const tied = !setup && (starts[i] !== i || starts[i + 1] === i);   // in a group of 2+ (continuation, or head with a follower)
-    const lead = setup ? `${i + 1}.` : (tied ? "T‑" : "") + ord(starts[i] + 1);   // U+2011: keep "T‑2nd" on one line
-    const myDeck = isMe ? S.deckById(p.deckId) : null;
-    const art = isMe ? myDeck?.art : p.art;
-    const art2 = isMe ? (myDeck?.art2 || null) : (p.art2 || null);
-    const ci = isMe ? (myDeck?.ci || []) : (p.ci || []);
-    let cmdField;
-    if (isMe) {
-      cmdField = setup
-        ? `<select class="part-deck" style="width:100%">${deckOptions(p.deckId)}</select>`
-        : `<div class="part-static">${esc(myDeck?.commander || "—")}</div>`;
-    } else {
-      cmdField = setup
-        ? `<div class="part-picker" data-uid="${p.uid}"></div>`
-        : `<div class="part-static">${esc(p.commander || "—")}${p.commander2 ? ` <span style="color:var(--muted)">+</span> ${esc(p.commander2)}` : ""}</div>`;
-    }
-    const rm = !setup ? "" : (isMe ? `<span class="part-rm-spacer"></span>` : `<button class="part-rm" data-rm="${p.uid}" aria-label="Remove ${esc(p.name)}">✕</button>`);
-    const outBtn = setup ? `<button class="out-btn ${p.outAt ? "on" : ""}" data-out="${p.uid}">${p.outAt ? `💀 ${ord(outs.indexOf(p.outAt) + 1)} out` : "Out"}</button>` : "";
-    const name = `<div class="part-name"><span><span class="lead">${lead}</span>${esc(p.name)}${setup ? "" : ` <span class="sub">· Turn ${p.turn}</span>`}</span>${outBtn}</div>`;
-    return `<div class="part-row ${isMe ? "me" : ""} ${setup && p.outAt ? "out" : ""} ${tied ? "tied" : ""} ${tied && starts[i] !== i ? "tied-cont" : ""}" data-uid="${p.uid}">
-      <div class="part-art">${rowArt(art, ci, art2)}</div>
-      <div class="part-body">${name}${cmdField}${offer?.p === p ? `<button class="same-btn" id="live-same">Same time as ${esc(offer.prev.map(x => x.name).join(" & "))}?</button>` : ""}</div>
-      <span class="part-drag" title="Drag to reorder">⠿</span>${rm}</div>`;
+    return `<div class="part-row ${isMe ? "me" : ""}" data-uid="${p.uid}">
+      ${liveArt(p)}
+      <div class="part-body"><div class="part-name"><span><span class="lead">${i + 1}.</span>${esc(p.name)}</span></div>
+        ${isMe ? `<select class="part-deck" style="width:100%" aria-label="My deck">${deckOptions(p.deckId)}</select>` : `<div class="part-picker" data-uid="${p.uid}"></div>`}</div>
+      <span class="part-drag" title="Drag to reorder">⠿</span>
+      ${isMe ? `<span class="part-rm-spacer"></span>` : `<button class="part-rm" data-rm="${p.uid}" aria-label="Remove ${esc(p.name)}">✕</button>`}</div>`;
   }).join("");
-
-  const addBtns = setup ? `<div class="add-players">
-    ${addable.map(p => `<button class="chip-add" data-add="${esc(p.id)}">+ ${esc(p.name)}</button>`).join("")}
-    <button class="chip-add" data-add="">+ Guest</button><button class="chip-add" id="live-new">+ New player</button></div>` : "";
-  const started = g.startedAt ? new Date(g.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "";
-
   return `
-    <div class="live-head"><h2>${setup ? "Live game" : "Finishing order"}</h2>
-      <button class="back" id="live-cancel">Discard</button></div>
-    <p class="hint" style="margin-top:0">${setup ? `${started ? `Started ${started}. ` : ""}List players in turn order. Tap <b>Out</b> when someone loses.` : "Winner on top. Drag ⠿ to reorder, or drop one player onto another for a tie."}</p>
-    ${setup ? `<div class="field" style="margin-top:10px"><label>Date</label><input id="live-date" type="date" value="${esc(g.date)}" /></div>` : ""}
+    <div class="live-head"><h2>Set up game</h2><button class="back" id="live-cancel">Discard</button></div>
+    <p class="hint" style="margin-top:0">Add everyone in turn order. Drag ⠿ to change it.</p>
+    <div class="field" style="margin-top:10px"><label>Date</label><input id="live-date" type="date" value="${esc(g.date)}" /></div>
     <div class="part-list">${rows}</div>
-    ${addBtns}
-    ${setup
-      ? `<button class="btn-primary" id="live-finish" style="margin-top:16px">Finish game →</button>`
-      : `<div class="field" style="margin-top:14px"><label>Notes</label><textarea id="live-notes" placeholder="What decided the game?">${esc(g.notes || "")}</textarea></div>
-         <div class="row-actions"><button class="btn-ghost" id="live-back">‹ Back to setup</button><button class="btn-primary" id="live-save" style="margin-top:0">Save result</button></div>`}`;
+    <div class="add-players">
+      ${addable.map(p => `<button class="chip-add" data-add="${esc(p.id)}">+ ${esc(p.name)}</button>`).join("")}
+      <button class="chip-add" data-add="">+ Guest</button><button class="chip-add" id="live-new">+ New player</button></div>
+    <button class="btn-primary" id="live-start" style="margin-top:16px">${g.startedAt ? "Back to the game" : "Start game"}</button>`;
+}
+
+function livePlayHtml(g) {
+  const over = L.isOver(g), offer = L.sameTimeOffer(g), any = g.participants.some(p => p.outAt);
+  // playing: turn order, so nobody jumps around under your thumb. Over: the finishing order.
+  const list = over ? L.result(g) : g.participants.map(p => ({ p }));
+  const rows = list.map(({ p, place, tied }, i) => {
+    const me = p.playerId === "me" ? S.deckById(p.deckId) : null;
+    const cmd = me ? deckTitle(me) : p.commander2 ? `${esc(p.commander)} <span style="color:var(--muted)">+</span> ${esc(p.commander2)}` : esc(p.commander || "—");
+    const cont = tied && list[i - 1]?.place === place;
+    const side = over ? `<span class="live-place" style="color:${placeColor(place, list.length)}">${place === 1 && !tied ? "🏆 " : ""}${tied ? "T‑" : ""}${ord(place)}</span>`
+      : p.outAt ? `<span class="live-place">💀 ${ord(L.outRank(g, p))} out</span>`
+      : `<div class="live-acts"><button class="out-btn" data-out="${p.uid}" aria-label="${esc(p.name)} is out">Out</button><button class="out-btn won" data-won="${p.uid}" aria-label="${esc(p.name)} won">Won</button></div>`;
+    return `<div class="part-row ${p.playerId === "me" ? "me" : ""} ${!over && p.outAt ? "out" : ""} ${over && tied ? "tied" : ""} ${over && cont ? "tied-cont" : ""}" data-uid="${p.uid}">
+      ${liveArt(p)}
+      <div class="part-body"><div class="part-name"><span>${over ? "" : `<span class="lead">${p.turn}.</span>`}${esc(p.name)}</span></div>
+        <div class="part-static">${cmd}</div>
+        ${offer?.p === p ? `<button class="same-btn" id="live-same">Same time as ${esc(offer.prev.map(x => x.name).join(" & "))}?</button>` : ""}</div>
+      ${side}</div>`;
+  }).join("");
+  const min = over ? Math.round((Date.parse(g.endedAt) - Date.parse(g.startedAt)) / 6e4) : 0;
+  return `
+    <div class="live-head"><h2>${over ? "Result" : "Game on"}</h2><button class="back" id="live-cancel">Discard</button></div>
+    <p class="hint" style="margin-top:0">${over ? (min > 0 ? `Played for ${duration(min)}.` : "Check the order, then save.")
+      : `Started ${clock(g.startedAt)}. Tap <b>Out</b> when someone loses, or <b>Won</b> when someone beats the whole table.`}</p>
+    <div class="part-list">${rows}</div>
+    ${over ? `<div class="field" style="margin-top:16px"><label>Notes</label><textarea id="live-notes" placeholder="What decided the game?">${esc(g.notes || "")}</textarea></div>
+      <button class="btn-primary" id="live-save" style="margin:0 0 8px">Save game</button>` : ""}
+    <div class="row-actions" style="margin-top:${over ? 0 : 14}px">
+      ${any ? `<button class="btn-ghost" id="live-undo">↶ Undo</button>` : `<button class="btn-ghost" id="live-back">‹ Setup</button>`}
+      ${over ? "" : `<button class="btn-ghost" id="live-draw">End as a draw</button>`}</div>`;
 }
 
 function bindLive() {
   const v = $("#view-log");
   v.querySelector("#live-cancel")?.addEventListener("click", liveCancel);
-  v.querySelector("#live-finish")?.addEventListener("click", liveToFinish);
+  v.querySelector("#live-start")?.addEventListener("click", liveStart);
   v.querySelector("#live-back")?.addEventListener("click", liveBackToSetup);
   v.querySelector("#live-save")?.addEventListener("click", liveSave);
   v.querySelectorAll(".add-players [data-add]").forEach(b => b.addEventListener("click", () => { liveSyncDom(); liveAdd(b.dataset.add); }));
   v.querySelectorAll("[data-rm]").forEach(b => b.addEventListener("click", () => { liveSyncDom(); liveRemove(b.dataset.rm); }));
-  v.querySelectorAll("[data-out]").forEach(b => b.addEventListener("click", () => { liveSyncDom(); liveOut(b.dataset.out); }));
-  v.querySelector("#live-same")?.addEventListener("click", () => { liveSyncDom(); liveSameTime(); });
+  v.querySelectorAll("[data-out]").forEach(b => b.addEventListener("click", () => livePlay(g => L.markOut(g, b.dataset.out))));
+  v.querySelectorAll("[data-won]").forEach(b => b.addEventListener("click", () => livePlay(g => L.markWon(g, b.dataset.won))));
+  v.querySelector("#live-same")?.addEventListener("click", () => livePlay(L.markSameTime));
+  v.querySelector("#live-draw")?.addEventListener("click", () => livePlay(L.markDraw));
+  v.querySelector("#live-undo")?.addEventListener("click", () => livePlay(L.undo));
   v.querySelector("#live-new")?.addEventListener("click", () => {
     liveSyncDom();
     const id = promptPlayer(); if (!id) return;
@@ -1376,9 +1319,8 @@ function bindLive() {
     liveSyncDom();
     const g = S.getActive();
     g.participants.sort((a, b) => order.indexOf(a.uid) - order.indexOf(b.uid));
-    normalizeTies(g);   // a reorder that splits a tie group dissolves the tie
     saveActive(g); renderLog();
-  }, S.getActive()?.status === "finish" ? liveCombine : null);
+  });
   // mount a Scryfall picker per opponent; it persists straight to the active game
   v.querySelectorAll(".part-picker").forEach(mount => {
     const uid = mount.dataset.uid;
