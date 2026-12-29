@@ -641,10 +641,7 @@ function renderRival(pid) {
 }
 
 /* ---------- Log (fast entry) ---------- */
-const today = () => {   // local calendar day — toISOString() is UTC, a day behind just after midnight
-  const d = new Date(), p = n => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-};
+const today = () => L.day();   // Brussels calendar day (toISOString() would be UTC)
 let draft = null;
 const blankOpp = () => ({ playerId: "", commander: "", commander2: null, art: null, art2: null, ci: [], second: null, placement: null });
 function freshDraft() {
@@ -1209,7 +1206,7 @@ function liveStart() {
   // typed but never matched to a real card (no art / no colour identity)
   const unmatched = opps.filter(p => !p.art && !(p.ci || []).length);
   if (unmatched.length && !confirm(`Not matched to a card: ${unmatched.map(p => p.commander).join(", ")}.\nPick from the suggestions for stats to line up. Continue anyway?`)) return;
-  L.begin(g, today()); saveActive(g); renderLog(); window.scrollTo(0, 0);
+  L.begin(g); saveActive(g); renderLog(); window.scrollTo(0, 0);
 }
 function liveBackToSetup() { liveSyncDom(); const g = S.getActive(); g.status = "setup"; saveActive(g); renderLog(); window.scrollTo(0, 0); }
 function liveCancel() { if (confirm("Discard this live game?")) { S.clearActive(); renderLog(); } }
@@ -1236,7 +1233,6 @@ const liveArt = p => {
   const d = p.playerId === "me" ? S.deckById(p.deckId) : p;
   return `<div class="part-art">${rowArt(d?.art, d?.ci || [], d?.art2 || null)}</div>`;
 };
-const clock = iso => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 
 const renderLiveGame = g => g.status === "setup" ? liveSetupHtml(g) : livePlayHtml(g);
 
@@ -1282,9 +1278,8 @@ function livePlayHtml(g) {
   }).join("");
   return `
     <div class="live-head"><h2>${over ? "Result" : "Game on"}</h2><button class="back" id="live-cancel">Discard</button></div>
-    <div class="live-clock"><label>Started <input id="live-started" type="time" value="${clock(g.startedAt || new Date().toISOString())}" /></label>
-      ${over ? `<span>${L.minutes(g) ? `Played for ${duration(L.minutes(g))}` : "Length won't be saved. Wrong start time? Tap it."}</span>` : ""}</div>
-    ${over ? "" : `<p class="hint" style="margin-top:0">Tap <b>Out</b> when someone loses, or <b>Won</b> when someone beats the whole table.</p>`}
+    <p class="hint" style="margin-top:0">${over ? (L.minutes(g) ? `Played for ${duration(L.minutes(g))}.` : "Check the order, then save.")
+      : `${g.startedAt ? `Started ${L.clock(g.startedAt)}. ` : ""}Tap <b>Out</b> when someone loses, or <b>Won</b> when someone beats the whole table.`}</p>
     <div class="part-list">${rows}</div>
     ${over ? `<div class="field" style="margin-top:16px"><label>Notes</label><textarea id="live-notes" placeholder="What decided the game?">${esc(g.notes || "")}</textarea></div>
       <button class="btn-primary" id="live-save" style="margin:0 0 8px">Save game</button>` : ""}
@@ -1331,7 +1326,6 @@ function bindLive() {
     }, { pips: false, art: false });
   });
   v.querySelectorAll("#live-notes, #live-date").forEach(el => el.addEventListener("input", liveSyncDom));
-  v.querySelector("#live-started")?.addEventListener("change", e => livePlay(g => L.setStart(g, e.target.value)));
   v.querySelector(".part-deck")?.addEventListener("change", () => { liveSyncDom(); renderLog(); });  // refresh my art
 }
 

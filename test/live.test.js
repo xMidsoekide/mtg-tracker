@@ -54,45 +54,45 @@ test("a game left open on the old finishing screen keeps its result", () => {
   assert.equal(L.upgrade(old([])).status, "playing");
 });
 
-/* ---------- clock (local time zone) ---------- */
-const at = (h, m, day = 28) => new Date(2026, 11, day, h, m).getTime();
-const iso = t => new Date(t).toISOString();
+/* ---------- clock: Brussels, independent of the machine's zone ---------- */
+const t = s => Date.parse(s);
+
+test("times and dates are Brussels, winter and summer, also just after midnight", () => {
+  assert.equal(L.clock("2026-12-29T18:36:00Z"), "19:36");
+  assert.equal(L.clock("2026-07-01T18:36:00Z"), "20:36");
+  assert.equal(L.day(t("2026-12-28T22:59:00Z")), "2026-12-28");
+  assert.equal(L.day(t("2026-12-28T23:01:00Z")), "2026-12-29");
+});
 
 test("starting a pod laid out earlier uses the moment you press Start", () => {
-  // opened in the morning (older versions stamped startedAt right then), played in the evening
-  const g = { ...pod(), date: "2026-12-28", startedAt: iso(at(10, 45)) };
+  const g = { ...pod(), date: "2026-12-28", autoDate: "2026-12-28", startedAt: "2026-12-28T09:45:00.000Z" };
   g.participants.forEach(p => delete p.turn);
-  L.begin(g, "2026-12-28", at(19, 36));
-  assert.equal(g.startedAt, iso(at(19, 36)));
+  L.begin(g, t("2026-12-29T18:36:00Z"));
+  assert.equal(L.clock(g.startedAt), "19:36"); assert.equal(g.date, "2026-12-29");
   assert.deepEqual(g.participants.map(p => p.turn), [1, 2, 3, 4]);
+  const picked = { ...pod(), date: "2026-12-20", autoDate: "2026-12-28" };
+  L.begin(picked, t("2026-12-29T18:36:00Z")); assert.equal(picked.date, "2026-12-20");   // hand-picked date stays
 });
 
 test("fixing a deck in setup keeps the clock; coming back hours later restarts it", () => {
-  const g = { ...pod(), startedAt: iso(at(19, 0)) };
-  L.begin(g, "x", at(19, 20)); assert.equal(g.startedAt, iso(at(19, 0)));
-  L.begin(g, "x", at(23, 0)); assert.equal(g.startedAt, iso(at(23, 0)));
-});
-
-test("a pod from an earlier day gets today's date, unless the date was picked by hand", () => {
-  const auto = { ...pod(), date: "2026-12-27", autoDate: "2026-12-27" }, picked = { ...pod(), date: "2026-12-20", autoDate: "2026-12-27" };
-  L.begin(auto, "2026-12-28", at(19, 0)); L.begin(picked, "2026-12-28", at(19, 0));
-  assert.equal(auto.date, "2026-12-28"); assert.equal(picked.date, "2026-12-20");
-});
-
-test("start time can be corrected, also across midnight and after the game", () => {
   const g = pod();
-  L.setStart(g, "18:15", at(19, 36)); assert.equal(g.startedAt, iso(at(18, 15)));
-  L.setStart(g, "23:30", at(0, 40, 29)); assert.equal(g.startedAt, iso(at(23, 30, 28)));
-  L.setStart(g, "", at(1, 0, 29)); assert.equal(g.startedAt, iso(at(23, 30, 28)));
-  g.endedAt = iso(at(21, 0)); L.setStart(g, "19:30", at(23, 0));
-  assert.equal(L.minutes(g), 90);
-  g.startedAt = iso(at(10, 45)); g.endedAt = iso(at(20, 0)); assert.equal(L.minutes(g), null);
+  L.begin(g, t("2026-12-29T18:00:00Z"));
+  L.begin(g, t("2026-12-29T18:20:00Z")); assert.equal(L.clock(g.startedAt), "19:00");
+  L.begin(g, t("2026-12-29T22:00:00Z")); assert.equal(L.clock(g.startedAt), "23:00");
 });
 
-test("correcting the start moves the date along, unless another date was picked", () => {
-  const g = { ...pod(), date: "2026-12-28", startedAt: iso(at(10, 45, 28)) };   // left over from yesterday
-  L.setStart(g, "18:45", at(19, 40, 29));
-  assert.equal(g.date, "2026-12-29"); assert.equal(g.startedAt, iso(at(18, 45, 29)));
-  const picked = { ...pod(), date: "2026-12-20", startedAt: iso(at(10, 45, 28)) };
-  L.setStart(picked, "18:45", at(19, 40, 29)); assert.equal(picked.date, "2026-12-20");
+test("a running game with a leftover start time drops it and gets the right date", () => {
+  const left = { ...pod(), status: "playing", date: "2026-12-28", startedAt: "2026-12-28T09:45:00Z" };
+  L.markOut(left, "b"); L.upgrade(left, t("2026-12-29T18:40:00Z"));
+  assert.equal(left.startedAt, undefined); assert.equal(left.date, "2026-12-29");
+  assert.equal(L.standing(left).length, 3);                      // who's out is untouched
+  const real = { ...pod(), status: "playing", date: "2026-12-29", autoDate: "2026-12-29", startedAt: "2026-12-29T18:00:00Z" };
+  L.upgrade(real, t("2026-12-30T09:00:00Z"));                    // left open overnight: still last night's game
+  assert.equal(real.date, "2026-12-29"); assert.ok(real.startedAt);
+});
+
+test("game length is only kept when believable", () => {
+  assert.equal(L.minutes({ startedAt: "2026-12-29T18:00:00Z", endedAt: "2026-12-29T19:30:00Z" }), 90);
+  assert.equal(L.minutes({ startedAt: "2026-12-29T08:00:00Z", endedAt: "2026-12-29T19:30:00Z" }), null);
+  assert.equal(L.minutes({ endedAt: "2026-12-29T19:30:00Z" }), null);
 });
