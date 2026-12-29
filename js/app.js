@@ -1140,7 +1140,7 @@ const saveActive = g => { S.setActive(g); };
 
 function startLive() {
   const myDeck = firstDeck();
-  saveActive({ status: "setup", date: today(), notes: "",
+  saveActive({ status: "setup", date: today(), autoDate: today(), notes: "",
     participants: [{ uid: uid(), playerId: "me", name: "Me", commander: myDeck?.commander || "", deckId: myDeck?.id || "" }] });
   renderLog();
 }
@@ -1209,9 +1209,7 @@ function liveStart() {
   // typed but never matched to a real card (no art / no colour identity)
   const unmatched = opps.filter(p => !p.art && !(p.ci || []).length);
   if (unmatched.length && !confirm(`Not matched to a card: ${unmatched.map(p => p.commander).join(", ")}.\nPick from the suggestions for stats to line up. Continue anyway?`)) return;
-  g.participants.forEach((p, i) => { p.turn = i + 1; });   // the list order is the turn order
-  g.startedAt ??= new Date().toISOString();                // kept when only fixing something in setup
-  g.status = "playing"; saveActive(g); renderLog(); window.scrollTo(0, 0);
+  L.begin(g, today()); saveActive(g); renderLog(); window.scrollTo(0, 0);
 }
 function liveBackToSetup() { liveSyncDom(); const g = S.getActive(); g.status = "setup"; saveActive(g); renderLog(); window.scrollTo(0, 0); }
 function liveCancel() { if (confirm("Discard this live game?")) { S.clearActive(); renderLog(); } }
@@ -1229,9 +1227,8 @@ function liveSave() {
     const deckId = (p.playerId && cmd) ? S.ensureDeck(p.playerId, cmd, extra) : null;
     return { playerId: p.playerId || null, deckId, commander: cmd || null, commander2: p.commander2 || null, art: p.art || null, ci: p.ci || [], seat: p.turn ?? null, placement: place };
   });
-  // length only when it's believable: a pod set up yesterday and finished today isn't a 20h game
-  const min = Math.round((Date.parse(g.endedAt) - Date.parse(g.startedAt)) / 6e4);
-  S.addGame({ id: S.newId("g"), date: g.date, seats, notes: (g.notes || "").trim(), ...(min >= 10 && min <= 480 ? { minutes: min } : {}) });
+  const min = L.minutes(g);
+  S.addGame({ id: S.newId("g"), date: g.date, seats, notes: (g.notes || "").trim(), ...(min ? { minutes: min } : {}) });
   S.clearActive(); markDirty(); toast("Game saved"); switchTab("dash");
 }
 
@@ -1262,7 +1259,7 @@ function liveSetupHtml(g) {
     <div class="add-players">
       ${addable.map(p => `<button class="chip-add" data-add="${esc(p.id)}">+ ${esc(p.name)}</button>`).join("")}
       <button class="chip-add" data-add="">+ Guest</button><button class="chip-add" id="live-new">+ New player</button></div>
-    <button class="btn-primary" id="live-start" style="margin-top:16px">${g.startedAt ? "Back to the game" : "Start game"}</button>`;
+    <button class="btn-primary" id="live-start" style="margin-top:16px">${L.isResumable(g) ? "Back to the game" : "Start game"}</button>`;
 }
 
 function livePlayHtml(g) {
@@ -1283,11 +1280,11 @@ function livePlayHtml(g) {
         ${offer?.p === p ? `<button class="same-btn" id="live-same">Same time as ${esc(offer.prev.map(x => x.name).join(" & "))}?</button>` : ""}</div>
       ${side}</div>`;
   }).join("");
-  const min = over ? Math.round((Date.parse(g.endedAt) - Date.parse(g.startedAt)) / 6e4) : 0;
   return `
     <div class="live-head"><h2>${over ? "Result" : "Game on"}</h2><button class="back" id="live-cancel">Discard</button></div>
-    <p class="hint" style="margin-top:0">${over ? (min > 0 ? `Played for ${duration(min)}.` : "Check the order, then save.")
-      : `Started ${clock(g.startedAt)}. Tap <b>Out</b> when someone loses, or <b>Won</b> when someone beats the whole table.`}</p>
+    <div class="live-clock"><label>Started <input id="live-started" type="time" value="${clock(g.startedAt || new Date().toISOString())}" /></label>
+      ${over ? `<span>${L.minutes(g) ? `Played for ${duration(L.minutes(g))}` : "Length won't be saved. Wrong start time? Tap it."}</span>` : ""}</div>
+    ${over ? "" : `<p class="hint" style="margin-top:0">Tap <b>Out</b> when someone loses, or <b>Won</b> when someone beats the whole table.</p>`}
     <div class="part-list">${rows}</div>
     ${over ? `<div class="field" style="margin-top:16px"><label>Notes</label><textarea id="live-notes" placeholder="What decided the game?">${esc(g.notes || "")}</textarea></div>
       <button class="btn-primary" id="live-save" style="margin:0 0 8px">Save game</button>` : ""}
@@ -1333,7 +1330,8 @@ function bindLive() {
       if (box) box.innerHTML = rowArt(upd.art, upd.ci, upd.art2);
     }, { pips: false, art: false });
   });
-  v.querySelectorAll("#live-notes, #live-date").forEach(el => el.addEventListener("change", liveSyncDom));
+  v.querySelectorAll("#live-notes, #live-date").forEach(el => el.addEventListener("input", liveSyncDom));
+  v.querySelector("#live-started")?.addEventListener("change", e => livePlay(g => L.setStart(g, e.target.value)));
   v.querySelector(".part-deck")?.addEventListener("change", () => { liveSyncDom(); renderLog(); });  // refresh my art
 }
 
